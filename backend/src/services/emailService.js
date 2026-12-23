@@ -26,6 +26,53 @@ class EmailService {
   }
 
   /**
+   * Dispatches email via a Google Apps Script HTTPS Web App webhook (port 443).
+   * Free forever, no phone verification or custom domain, works on Render Free Tier,
+   * and sends directly from the owner's Gmail to any recipient Gmail.
+   */
+  async sendViaGmailWebhook({ to, subject, html, text }) {
+    const webhookUrl = config.email.gmailWebhookUrl;
+    if (!webhookUrl) return null;
+
+    try {
+      const res = await fetch(webhookUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        redirect: 'follow',
+        body: JSON.stringify({
+          secret: config.email.gmailWebhookSecret || '',
+          to: Array.isArray(to) ? to.join(',') : to,
+          subject,
+          html,
+          text,
+          name: 'HealthCopilot',
+        }),
+        signal: AbortSignal.timeout(12000),
+      });
+
+      const body = await res.text();
+      if (res.ok) {
+        let parsed = null;
+        try {
+          parsed = JSON.parse(body);
+        } catch {}
+        if (parsed && parsed.ok === false) {
+          console.warn(`[EmailService] Gmail webhook rejected request: ${String(parsed.error || 'unknown').slice(0, 120)}`);
+          return { success: false, provider: 'gmail_webhook', error: parsed.error };
+        }
+        console.log('[EmailService] Email sent via Gmail HTTPS webhook.');
+        return { success: true, provider: 'gmail_webhook' };
+      }
+
+      console.warn(`[EmailService] Gmail webhook HTTP ${res.status}: ${body.slice(0, 140)}`);
+      return { success: false, provider: 'gmail_webhook', error: body };
+    } catch (err) {
+      console.warn('[EmailService] Gmail webhook error:', err.message);
+      return { success: false, provider: 'gmail_webhook', error: err.message };
+    }
+  }
+
+  /**
    * Dispatches email via Brevo HTTPS REST API (port 443 — works on Render Free Tier
    * and delivers to any recipient Gmail using a verified single-sender Gmail).
    */
@@ -200,6 +247,13 @@ class EmailService {
       const brevoResult = await this.sendViaBrevoHttp({ to, subject, html, text });
       if (brevoResult?.success) {
         return brevoResult;
+      }
+    }
+
+    if (config.email.gmailWebhookUrl && !this.isPlaceholder(config.email.gmailWebhookUrl)) {
+      const webhookResult = await this.sendViaGmailWebhook({ to, subject, html, text });
+      if (webhookResult?.success) {
+        return webhookResult;
       }
     }
 

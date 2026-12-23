@@ -31,6 +31,8 @@ const config = {
   googleClientSecret: process.env.GOOGLE_CLIENT_SECRET || '',
   email: {
     brevoApiKey: (process.env.BREVO_API_KEY || '').trim(),
+    gmailWebhookUrl: (process.env.GMAIL_WEBHOOK_URL || '').trim(),
+    gmailWebhookSecret: (process.env.GMAIL_WEBHOOK_SECRET || '').trim(),
     providerApiKey: (process.env.EMAIL_PROVIDER_API_KEY || process.env.RESEND_API_KEY || '').trim(),
     from: process.env.EMAIL_FROM || '',
     smtpHost: process.env.SMTP_HOST || '',
