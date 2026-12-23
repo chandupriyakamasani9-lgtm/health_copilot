@@ -8,15 +8,106 @@ class EmailService {
   }
 
   /**
+   * Parses "Display Name <email@domain.com>" into { name, email }.
+   */
+  parseSenderAddress(raw = '') {
+    const clean = String(raw || '').trim();
+    const angleMatch = clean.match(/^(.*?)<([^>]+)>$/);
+    if (angleMatch) {
+      return {
+        name: angleMatch[1].replace(/^["']|["']$/g, '').trim() || 'HealthCopilot',
+        email: angleMatch[2].trim(),
+      };
+    }
+    return {
+      name: 'HealthCopilot',
+      email: clean,
+    };
+  }
+
+  /**
+   * Dispatches email via Brevo HTTPS REST API (port 443 — works on Render Free Tier
+   * and delivers to any recipient Gmail using a verified single-sender Gmail).
+   */
+  async sendViaBrevoHttp({ to, subject, html, text }) {
+    const apiKey = config.email.brevoApiKey;
+    if (!apiKey) return null;
+
+    const rawFrom = !this.isPlaceholder(config.email.from)
+      ? config.email.from
+      : config.email.smtpUser;
+    const sender = this.parseSenderAddress(rawFrom);
+    if (!sender.email) {
+      console.warn('[EmailService] BREVO_API_KEY is set, but EMAIL_FROM / SMTP_USER is missing.');
+      return { success: false, error: 'Missing verified sender email' };
+    }
+
+    const recipients = (Array.isArray(to) ? to : [to]).map((addr) => ({ email: addr }));
+    const payload = JSON.stringify({
+      sender,
+      to: recipients,
+      subject,
+      htmlContent: html,
+      textContent: text,
+    });
+
+    return new Promise((resolve) => {
+      const req = https.request(
+        {
+          hostname: 'api.brevo.com',
+          path: '/v3/smtp/email',
+          method: 'POST',
+          headers: {
+            'api-key': apiKey,
+            'Content-Type': 'application/json',
+            Accept: 'application/json',
+            'Content-Length': Buffer.byteLength(payload),
+          },
+          timeout: 10000,
+        },
+        (res) => {
+          let body = '';
+          res.on('data', (chunk) => (body += chunk));
+          res.on('end', () => {
+            if (res.statusCode >= 200 && res.statusCode < 300) {
+              console.log('[EmailService] Email sent via Brevo HTTPS.');
+              resolve({ success: true, provider: 'brevo_https' });
+            } else {
+              console.warn(`[EmailService] Brevo API error HTTP ${res.statusCode}: ${body.slice(0, 200)}`);
+              resolve({ success: false, provider: 'brevo_https', error: body });
+            }
+          });
+        }
+      );
+
+      req.on('timeout', () => {
+        req.destroy(new Error('Brevo API timeout'));
+      });
+      req.on('error', (err) => {
+        console.error('[EmailService] Brevo HTTPS request error:', err.message);
+        resolve({ success: false, provider: 'brevo_https', error: err.message });
+      });
+
+      req.write(payload);
+      req.end();
+    });
+  }
+
+  /**
    * Dispatches email via Resend's native HTTPS REST API
    */
   async sendViaResendHttp({ to, subject, html, text }) {
     const apiKey = config.email.providerApiKey;
     if (!apiKey) return null;
 
-    // Use onboarding@resend.dev unless user has verified their custom domain
+    // Resend rejects unverified consumer domains like @gmail.com; fall back to onboarding@resend.dev
     let fromAddress = config.email.from;
-    if (!fromAddress || fromAddress.includes('healthcopilot.app') || this.isPlaceholder(fromAddress)) {
+    if (
+      !fromAddress ||
+      fromAddress.includes('healthcopilot.app') ||
+      fromAddress.toLowerCase().includes('@gmail.com') ||
+      this.isPlaceholder(fromAddress)
+    ) {
       fromAddress = 'HealthCopilot <onboarding@resend.dev>';
     }
 
@@ -46,18 +137,22 @@ class EmailService {
           res.on('data', (chunk) => (body += chunk));
           res.on('end', () => {
             if (res.statusCode >= 200 && res.statusCode < 300) {
+              console.log('[EmailService] Email sent via Resend HTTPS.');
               resolve({ success: true, provider: 'resend_https', body });
             } else {
-              console.warn('[EmailService] Resend API response error:', res.statusCode, body);
-              resolve({ success: false, error: body });
+              console.warn(`[EmailService] Resend API error HTTP ${res.statusCode}: ${body.slice(0, 200)}`);
+              resolve({ success: false, provider: 'resend_https', error: body });
             }
           });
         }
       );
 
+      req.on('timeout', () => {
+        req.destroy(new Error('Resend API timeout'));
+      });
       req.on('error', (err) => {
         console.error('[EmailService] Resend HTTPS request error:', err.message);
-        resolve({ success: false, error: err.message });
+        resolve({ success: false, provider: 'resend_https', error: err.message });
       });
 
       req.write(payload);
@@ -101,6 +196,13 @@ class EmailService {
       return { success: true, provider: 'test_skipped' };
     }
 
+    if (config.email.brevoApiKey && !this.isPlaceholder(config.email.brevoApiKey)) {
+      const brevoResult = await this.sendViaBrevoHttp({ to, subject, html, text });
+      if (brevoResult?.success) {
+        return brevoResult;
+      }
+    }
+
     if (config.email.providerApiKey && !this.isPlaceholder(config.email.providerApiKey)) {
       const resendResult = await this.sendViaResendHttp({ to, subject, html, text });
       if (resendResult?.success) {
@@ -122,7 +224,7 @@ class EmailService {
         await transporter.sendMail({ from: fromAddress, to, subject, text, html });
         return { success: true, provider: 'smtp' };
       } catch (err) {
-        console.warn('[EmailService] SMTP send error:', err.message);
+        console.warn(`[EmailService] SMTP send failed (code=${err.code || 'unknown'}): ${err.message}`);
         return { success: false, provider: 'smtp', error: err.message };
       }
     }
@@ -154,7 +256,7 @@ class EmailService {
           Health<span style="color: #0f766e;">Copilot</span>
         </div>
         <h2 style="font-size: 20px; font-weight: 700; color: #0f172a; margin: 0 0 10px;">Verify your email address</h2>
-        <p style="margin: 0 0 18px; font-size: 14px; line-height: 1.6; color: #475569;">Hello ${safeName}, enter the 6-digit code below to finish verifying your account and open your private health vault.</p>
+        <p style="margin: 0 0 18px; font-size: 14px; line-height: 1.6; color: #475569;">Hello ${safeName}, enter the 6-digit code below to finish verifying your email and activate your account.</p>
         <div style="margin: 22px 0; padding: 18px; text-align: center; background: #f0fdfa; border: 1px solid #ccfbf1; border-radius: 10px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 32px; font-weight: 700; letter-spacing: 10px; color: #0f766e;">
           ${safeCode}
         </div>

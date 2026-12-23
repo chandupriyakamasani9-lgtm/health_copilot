@@ -15,7 +15,7 @@ const config = {
   mongodbUri: process.env.MONGODB_URI || 'mongodb://127.0.0.1:27017/health_copilot',
   jwtSecret: process.env.JWT_SECRET || 'dev_only_jwt_secret_change_in_env',
   jwtExpiresIn: process.env.JWT_EXPIRES_IN || '7d',
-  clientUrl: process.env.CLIENT_URL || 'https://health-copilot-pearl.vercel.app',
+  clientUrl: process.env.CLIENT_URL || 'https://health-copilot-gilt.vercel.app',
   maxFileSize: parseInt(process.env.MAX_FILE_SIZE, 10) || 10 * 1024 * 1024, // 10MB default
   uploadDir: path.resolve(__dirname, '../../uploads'),
   aiServiceUrl: process.env.AI_SERVICE_URL || 'http://localhost:5002',
@@ -30,7 +30,8 @@ const config = {
   googleClientId: process.env.GOOGLE_CLIENT_ID || '',
   googleClientSecret: process.env.GOOGLE_CLIENT_SECRET || '',
   email: {
-    providerApiKey: process.env.EMAIL_PROVIDER_API_KEY || process.env.RESEND_API_KEY || '',
+    brevoApiKey: (process.env.BREVO_API_KEY || '').trim(),
+    providerApiKey: (process.env.EMAIL_PROVIDER_API_KEY || process.env.RESEND_API_KEY || '').trim(),
     from: process.env.EMAIL_FROM || '',
     smtpHost: process.env.SMTP_HOST || '',
     smtpPort: parseInt(process.env.SMTP_PORT, 10) || 465,
