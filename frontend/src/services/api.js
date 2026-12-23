@@ -24,7 +24,7 @@ export const getBaseUrl = () => {
   ) {
     return '/api';
   }
-  return 'https://health-copilot-pv0y.onrender.com/api';
+  return 'https://health-copilot-2m6h.onrender.com/api';
 };
 
 const api = axios.create({
